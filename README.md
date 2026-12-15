@@ -21,9 +21,9 @@
 
 Остальной функционал приложения построен на стандартной библиотеке Java.
 
-## Запуск
+## Запуск локально (без Docker)
 
-**Требования:** Java 17+ и Gradle Wrapper (уже в репозитории).
+**Требования:** Java 25+ и Gradle Wrapper (уже в репозитории).
 
 Сборка:
 
@@ -41,6 +41,90 @@ java -cp "build/classes/java/main:build/resources/main" ru.service.slice.link.Ma
 В IntelliJ IDEA: открыть проект → запустить класс `ru.service.slice.link.Main`.
 
 После старта появится приглашение `>` — команды вводятся в консоль.
+
+## Docker и публикация образа (GHCR)
+
+Проект упакован в Docker-образ с **multistage build** и автоматически публикуется в **GitHub Container Registry (GHCR)** через GitHub Actions.
+
+| Параметр | Значение |
+|---|---|
+| Registry | `ghcr.io` (GitHub Container Registry) |
+| Образ | `ghcr.io/kreidaantonreact/service_slice_link` |
+| Тег | `latest` (актуальная сборка с ветки `main`) |
+| Workflow | [`.github/workflows/build-and-publish.yml`](.github/workflows/build-and-publish.yml) |
+
+### Dockerfile (multistage build)
+
+Файл: [`Dockerfile`](Dockerfile)
+
+1. **Build-stage** (`gradle:9.3.0-jdk25-alpine`) — копирует исходники и собирает fat JAR через Gradle (`gradle build --no-daemon`).
+2. **Runtime-stage** (`eclipse-temurin:25-jre-alpine`) — копирует только собранный JAR. Исходный код, Gradle и JDK в финальный образ не попадают.
+
+Запуск приложения в контейнере:
+
+```dockerfile
+ENTRYPOINT ["sh", "-c", "exec java $JAVA_OPTS -jar app.jar"]
+```
+
+### Локальная сборка образа
+
+```bash
+docker build -t ghcr.io/kreidaantonreact/service_slice_link:latest .
+```
+
+### Скачать и запустить опубликованный образ
+
+Приложение консольное — нужен интерактивный режим (`-it`):
+
+```bash
+docker pull ghcr.io/kreidaantonreact/service_slice_link:latest
+docker run -it --rm ghcr.io/kreidaantonreact/service_slice_link:latest
+```
+
+После старта появится приглашение `>` — дальше команды те же, что и при локальном запуске (`help`, `shorten`, `exit` и т.д.).
+
+Данные (`data.json`) живут внутри контейнера. Чтобы сохранять их между запусками, можно примонтировать том:
+
+```bash
+docker run -it --rm \
+  -v "$(pwd)/data.json:/app/data.json" \
+  ghcr.io/kreidaantonreact/service_slice_link:latest
+```
+
+### CI/CD pipeline (GitHub Actions)
+
+Workflow: `build-and-publish`  
+Файл: `.github/workflows/build-and-publish.yml`
+
+**События (triggers):**
+
+| Событие | Что происходит |
+|---|---|
+| `pull_request` → `main` | Запускается только job `build` (проверка Gradle-сборки) |
+| `push` → `main` | Job `build`, затем job `publish` (сборка Docker-образа, тег, push в GHCR) |
+
+**Job `build`** — проверка, что Java-приложение собирается:
+
+| Шаг | Action / команда | Назначение |
+|---|---|---|
+| Checkout | `actions/checkout@v6` | Получить исходный код |
+| Setup Java | `actions/setup-java@v5` (Temurin 25) | Установить JDK |
+| Setup Gradle | `gradle/actions/setup-gradle@v6` | Подготовить Gradle (с кешем) |
+| Build | `./gradlew build` | Собрать приложение |
+
+**Job `publish`** — сборка и публикация образа (только после успешного `build`, только на push в `main`):
+
+| Шаг | Action / команда | Назначение |
+|---|---|---|
+| Checkout | `actions/checkout@v6` | Получить исходный код |
+| Login | `docker/login-action@v3` | Войти в GHCR через встроенный `GITHUB_TOKEN` |
+| Lowercase name | shell | Привести имя образа к нижнему регистру (требование GHCR) |
+| Build & push | `docker/build-push-action@v7` | Собрать образ из Dockerfile, присвоить тег `latest`, выполнить push |
+| Attestation | `actions/attest@v4` | Записать provenance-аттестацию образа в registry |
+
+Тегирование и публикация объединены в один шаг `docker/build-push-action`: образ собирается из Dockerfile, получает тег `latest` и сразу отправляется в GHCR.
+
+Учётные данные для CI отдельно не создаются: используется `secrets.GITHUB_TOKEN` с правами `packages: write`.
 
 ## Команды
 
