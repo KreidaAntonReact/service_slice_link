@@ -1,0 +1,6 @@
+.editorconfig
+data.json
+.idea
+build
+.gradle
+.git
