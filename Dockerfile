@@ -7,7 +7,6 @@ FROM eclipse-temurin:25-jre-alpine
 WORKDIR /app
 COPY --from=builder /home/gradle/src/build/libs/*.jar app.jar
 
-EXPOSE 8080
 
 ENV JAVA_OPTS="-XX:+UseContainerSupport \
 -XX:MaxRAMPercentage=75.0 \
