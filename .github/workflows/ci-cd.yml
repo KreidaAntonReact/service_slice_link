@@ -56,6 +56,12 @@ jobs:
           --config p/security-audit
           --config p/secrets
           --error
+      - name: Upload Semgrep report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: semgrep-security-report
+          path: semgrep-report.json
 
   publish:
     needs: ["build", "test", "security"]
