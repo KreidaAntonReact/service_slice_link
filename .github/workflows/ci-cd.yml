@@ -39,8 +39,26 @@ jobs:
               build/test-results/
             retention-days: 1
 
+  security:
+    runs-on: ubuntu-latest
+    container:
+      image: semgrep/semgrep
+    permissions:
+      security-events: write
+      contents: read
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v6
+      - name: Run Semgrep
+        run: >
+          semgrep scan
+          --config p/java
+          --config p/security-audit
+          --config p/secrets
+          --error
+
   publish:
-    needs: ["build", "test"]
+    needs: ["build", "test", "security"]
     runs-on: ubuntu-latest
     permissions:
       contents: read
