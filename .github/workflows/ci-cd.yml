@@ -55,6 +55,8 @@ jobs:
           --config p/java
           --config p/security-audit
           --config p/secrets
+          --json
+          --output=semgrep-report.json
           --error
       - name: Upload Semgrep report
         if: always()
