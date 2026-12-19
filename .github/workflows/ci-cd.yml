@@ -124,5 +124,51 @@ jobs:
           subject-digest: ${{ steps.push.outputs.digest }}
           push-to-registry: true
 
+  deploy:
+    needs: publish
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+    concurrency:
+      group: service-slice-link-deploy
+      cancel-in-progress: false
+    steps:
+      - name: Checkout playbook and roles
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Set up Python for Ansible
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      - name: Install Ansible and Docker collection
+        run: |
+          python -m pip install 'ansible-core~=2.20.0'
+          ansible-galaxy collection install 'community.docker:>=4.8.0,<5.0.0'
+
+      - name: Deploy to the server over SSH
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ vars.DEPLOY_KNOWN_HOSTS }}
+          GHCR_USERNAME: ${{ github.actor }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          : "${DEPLOY_SSH_KEY:?Set the DEPLOY_SSH_KEY secret}"
+          : "${DEPLOY_KNOWN_HOSTS:?Set the DEPLOY_KNOWN_HOSTS variable}"
+          umask 077
+          ssh_dir=$(mktemp -d "$RUNNER_TEMP/service-slice-link-ssh.XXXXXX")
+          trap 'rm -f -- "$ssh_dir/deploy_key" "$ssh_dir/known_hosts"; rmdir -- "$ssh_dir"' EXIT
+          printf '%s\n' "$DEPLOY_SSH_KEY" > "$ssh_dir/deploy_key"
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > "$ssh_dir/known_hosts"
+
+          ansible-playbook -i inventory.yml host.yml \
+            --private-key "$ssh_dir/deploy_key" \
+            --ssh-common-args "-o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$ssh_dir/known_hosts" \
+            --extra-vars "app_image=$REGISTRY/${GITHUB_REPOSITORY,,}:sha-$GITHUB_SHA"
+
 
 

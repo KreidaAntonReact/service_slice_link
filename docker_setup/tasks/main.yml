@@ -13,5 +13,8 @@
   include_tasks: configure.yml
 - name: "Service"
   include_tasks: service.yml
+- name: "Deploy application"
+  include_tasks: deploy_setup.yml
+  when: app_image is defined
 
 

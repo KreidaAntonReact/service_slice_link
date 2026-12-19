@@ -1,0 +1,59 @@
+---
+- name: "Apply pending Docker configuration before deployment"
+  ansible.builtin.meta: flush_handlers
+
+- name: "Install Python dependencies for Docker modules"
+  ansible.builtin.apt:
+    name: python3-requests
+    state: present
+
+- name: "Create the application data directory"
+  ansible.builtin.file:
+    path: /opt/service-slice-link
+    state: directory
+    mode: '0750'
+
+- name: "Initialize application data if missing"
+  ansible.builtin.copy:
+    dest: /opt/service-slice-link/data.json
+    content: "[]\n"
+    force: false
+    mode: '0600'
+
+- name: "Deploy the application image"
+  vars:
+    ghcr_token: "{{ lookup('ansible.builtin.env', 'GHCR_TOKEN') }}"
+  block:
+    - name: "Create a temporary Docker registry config directory"
+      ansible.builtin.tempfile:
+        state: directory
+        prefix: service-slice-link-ghcr-
+      register: ghcr_docker_config
+      when: ghcr_token | length > 0
+
+    - name: "Authenticate to GHCR for the image pull"
+      community.docker.docker_login:
+        registry_url: ghcr.io
+        username: "{{ lookup('ansible.builtin.env', 'GHCR_USERNAME') }}"
+        password: "{{ ghcr_token }}"
+        config_path: "{{ ghcr_docker_config.path }}/config.json"
+      no_log: true
+      when: ghcr_docker_config.path is defined
+
+    - name: "Start the Service Slice Link container"
+      community.docker.docker_container:
+        name: service-slice-link
+        image: "{{ app_image }}"
+        pull: always
+        state: started
+        interactive: true
+        tty: true
+        volumes:
+          - /opt/service-slice-link/data.json:/app/data.json
+      environment: "{{ {'DOCKER_CONFIG': ghcr_docker_config.path} if ghcr_docker_config.path is defined else {} }}"
+  always:
+    - name: Remove the temporary registry config
+      ansible.builtin.file:
+        path: "{{ ghcr_docker_config.path }}"
+        state: absent
+      when: ghcr_docker_config.path is defined
