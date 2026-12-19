@@ -1,0 +1,20 @@
+---
+- name: "Precheck OS"
+  include_tasks: precheck.yml
+- name: "Remove old"
+  include_tasks: remove_old.yml
+- name: "Install packages"
+  include_tasks: install_packages.yml
+- name: "Setting repo Docker"
+  include_tasks: repository.yml
+- name: "Install Docker"
+  include_tasks: install.yml
+- name: "Setting config Docker"
+  include_tasks: configure.yml
+- name: "Service"
+  include_tasks: service.yml
+- name: "Deploy application"
+  include_tasks: deploy_setup.yml
+  when: app_image is defined
+
+

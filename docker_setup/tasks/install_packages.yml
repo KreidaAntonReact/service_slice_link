@@ -1,0 +1,10 @@
+---
+- name: "Install packages"
+  apt:
+    name:
+      - ca-certificates
+      - curl
+      - gnupg
+      - apt-transport-https
+    update_cache: yes
+    state: present

@@ -1,0 +1,7 @@
+all:
+  children:
+    app_hosts:
+      hosts:
+        slice_host:
+          ansible_host: 94.103.183.96
+          ansible_user: root

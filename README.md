@@ -51,7 +51,7 @@ java -cp "build/classes/java/main:build/resources/main" ru.service.slice.link.Ma
 | Registry | `ghcr.io` (GitHub Container Registry) |
 | Образ | `ghcr.io/kreidaantonreact/service_slice_link` |
 | Тег | `latest` (актуальная сборка с ветки `main`) |
-| Workflow | [`.github/workflows/build-and-publish.yml`](.github/workflows/build-and-publish.yml) |
+| Workflow | [`.github/workflows/build-and-publish.yml`](.github/workflows/main.yml) |
 
 ### Dockerfile (multistage build)
 

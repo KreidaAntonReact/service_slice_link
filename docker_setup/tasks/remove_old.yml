@@ -1,0 +1,10 @@
+---
+- name: "Remove old packages Docker"
+  apt:
+    name:
+      - docker
+      - docker-engine
+      - docker.io
+      - containerd
+      - runc
+    state: absent
