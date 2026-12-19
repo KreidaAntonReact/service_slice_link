@@ -4,6 +4,15 @@
 
 Настройки TTL и лимита по умолчанию задаются в `src/main/resources/application.properties`.
 
+## Репозиторий и материалы
+
+[Репозиторий на GitHub](https://github.com/KreidaAntonReact/service_slice_link)
+
+- [Исходный код](src/main/java) и [тесты](src/test).
+- [Dockerfile](Dockerfile) и [инструкция запуска в Docker](#скачать-и-запустить-опубликованный-образ).
+- [GitHub Actions workflow](.github/workflows/ci-cd.yml) и [запуски в GitHub Actions](https://github.com/KreidaAntonReact/service_slice_link/actions/workflows/ci-cd.yml).
+- [Ansible playbook](host.yml), [инвентарь](inventory.yml) и [задачи развёртывания](docker_setup/tasks/deploy_setup.yml).
+
 ## Persist (сохранение данных)
 
 В приложении реализован persist: состояние не теряется между запусками.
@@ -34,8 +43,7 @@
 Запуск:
 
 ```bash
-./gradlew classes
-java -cp "build/classes/java/main:build/resources/main" ru.service.slice.link.Main
+java -jar build/libs/service_slice_link-1.0-SNAPSHOT.jar
 ```
 
 В IntelliJ IDEA: открыть проект → запустить класс `ru.service.slice.link.Main`.
@@ -50,8 +58,8 @@ java -cp "build/classes/java/main:build/resources/main" ru.service.slice.link.Ma
 |---|---|
 | Registry | `ghcr.io` (GitHub Container Registry) |
 | Образ | `ghcr.io/kreidaantonreact/service_slice_link` |
-| Тег | `latest` (актуальная сборка с ветки `main`) |
-| Workflow | [`.github/workflows/build-and-publish.yml`](.github/workflows/main.yml) |
+| Теги | `latest` обновляется при публикации с `main`; `sha-<полный SHA коммита>` используется при деплое |
+| Workflow | [`.github/workflows/ci-cd.yml`](.github/workflows/ci-cd.yml) |
 
 ### Dockerfile (multistage build)
 
@@ -83,48 +91,70 @@ docker run -it --rm ghcr.io/kreidaantonreact/service_slice_link:latest
 
 После старта появится приглашение `>` — дальше команды те же, что и при локальном запуске (`help`, `shorten`, `exit` и т.д.).
 
-Данные (`data.json`) живут внутри контейнера. Чтобы сохранять их между запусками, можно примонтировать том:
+Без привязки к файлу хоста данные (`data.json`) удаляются вместе с контейнером. Чтобы сохранить их между запусками, предварительно создай файл и примонтируй его:
 
 ```bash
+test -f data.json || printf '[]\n' > data.json
 docker run -it --rm \
   -v "$(pwd)/data.json:/app/data.json" \
   ghcr.io/kreidaantonreact/service_slice_link:latest
 ```
 
-### CI/CD pipeline (GitHub Actions)
+## CI/CD pipeline (GitHub Actions)
 
-Workflow: `build-and-publish`  
-Файл: `.github/workflows/build-and-publish.yml`
+Workflow: **CI/CD service-slice-link**. На `pull_request` в `main` параллельно выполняются `build`, `test` и `security`. При `push` в `main` запускаются те же проверки, затем `publish` ждёт успешного завершения всех трёх, а `deploy` — успешного завершения `publish`.
 
-**События (triggers):**
-
-| Событие | Что происходит |
+| Job | Назначение |
 |---|---|
-| `pull_request` → `main` | Запускается только job `build` (проверка Gradle-сборки) |
-| `push` → `main` | Job `build`, затем job `publish` (сборка Docker-образа, тег, push в GHCR) |
+| `build` | Проверяет сборку Gradle командой `./gradlew build --no-daemon`. |
+| `test` | Выполняет `./gradlew test --no-daemon` и загружает отчёт `gradle-test-reports`. |
+| `security` | Запускает Semgrep для Java и поиска секретов, Trivy для уязвимостей в файловой системе (с порогом `HIGH`/`CRITICAL` и исключением уязвимостей без исправления) и Gitleaks для поиска утечек секретов. |
+| `publish` | Собирает образ из `Dockerfile`, отправляет его в GHCR с тегами `latest` и `sha-<SHA>` и публикует аттестацию происхождения образа. |
+| `deploy` | Устанавливает Ansible на раннере и запускает `host.yml` по SSH. Playbook настраивает Docker и запускает образ с тегом того же коммита. |
 
-**Job `build`** — проверка, что Java-приложение собирается:
+Так код проходит сборку, тесты и проверки безопасности ещё до публикации. Pull request не меняет сервер, а деплой берёт образ конкретного коммита из GHCR и не зависит от того, какой коммит сейчас помечен как `latest`.
 
-| Шаг | Action / команда | Назначение |
+## Развёртывание на сервере
+
+Раннер GitHub Actions должен иметь доступ по SSH к серверу на базе Debian из [`inventory.yml`](inventory.yml). В репозитории в **Settings → Secrets and variables → Actions** задаются:
+
+| Тип | Имя | Значение |
 |---|---|---|
-| Checkout | `actions/checkout@v6` | Получить исходный код |
-| Setup Java | `actions/setup-java@v5` (Temurin 25) | Установить JDK |
-| Setup Gradle | `gradle/actions/setup-gradle@v6` | Подготовить Gradle (с кешем) |
-| Build | `./gradlew build` | Собрать приложение |
+| Repository secret | `DEPLOY_SSH_KEY` | Приватный SSH-ключ без парольной фразы. Соответствующий публичный ключ должен быть в `authorized_keys` пользователя из инвентаря. |
+| Repository variable | `DEPLOY_KNOWN_HOSTS` | Проверенная запись `known_hosts` для адреса сервера из инвентаря. |
 
-**Job `publish`** — сборка и публикация образа (только после успешного `build`, только на push в `main`):
+Для GHCR workflow использует встроенный `GITHUB_TOKEN`: на публикацию — `packages: write`, на скачивание при деплое — `packages: read`. Если пакет приватный, предоставь этому репозиторию доступ к пакету в его настройках.
 
-| Шаг | Action / команда | Назначение |
-|---|---|---|
-| Checkout | `actions/checkout@v6` | Получить исходный код |
-| Login | `docker/login-action@v3` | Войти в GHCR через встроенный `GITHUB_TOKEN` |
-| Lowercase name | shell | Привести имя образа к нижнему регистру (требование GHCR) |
-| Build & push | `docker/build-push-action@v7` | Собрать образ из Dockerfile, присвоить тег `latest`, выполнить push |
-| Attestation | `actions/attest@v4` | Записать provenance-аттестацию образа в registry |
+После успешной job `deploy` проверь на сервере состояние и тег контейнера, затем подключись к консоли и введи `help`:
 
-Тегирование и публикация объединены в один шаг `docker/build-push-action`: образ собирается из Dockerfile, получает тег `latest` и сразу отправляется в GHCR.
+```bash
+sudo docker inspect --format 'status={{.State.Status}} image={{.Config.Image}} id={{.Id}}' service-slice-link
+sudo docker attach service-slice-link
+```
 
-Учётные данные для CI отдельно не создаются: используется `secrets.GITHUB_TOKEN` с правами `packages: write`.
+Приложение читает команды из stdin, поэтому Ansible запускает контейнер с `interactive: true` и `tty: true`; сетевой порт приложения не нужен. Нажми **Ctrl+P, затем Ctrl+Q**, чтобы отсоединиться и оставить контейнер запущенным. Команда `exit` останавливает приложение. Данные на сервере сохраняются в `/opt/service-slice-link/data.json`.
+
+## Результаты для сдачи
+
+Заполни поля ниже по фактическому успешному запуску на `main`, в котором прошли `publish` и `deploy`.
+
+| Требование |                                                                                                                                                                                                     |
+|---|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| Успешный запуск pipeline | [ссылка на успешный pipline](`https://github.com/KreidaAntonReact/service_slice_link/actions/runs/50531216452`).                                                                                    |
+| Опубликованный и развёрнутый образ | Фактический тег `sha256-0eb2fe10313096eb5c222561be4907fd5a9034552ea01167d720e5a2b70aa999` и [ссылка на версию образа в GitHub Packages](`https://github.com/KreidaAntonReact/service_slice_link/pkgs/container/service_slice_link/1803898603?tag=sha256-0eb2fe10313096eb5c222561be4907fd5a9034552ea01167d720e5a2b70aa999`)                                                           |
+| Запуск на сервере | [Состояние контейнера (`docker inspect`)](#docker-inspect) и [логи приложения (`docker logs`)](#docker-logs). |
+
+При проверке идемпотентности создание и удаление временной конфигурации GHCR может учитываться в `changed`. Сравнивай состояние контейнера и данных, а не только счётчик.
+
+**Сложности:** для консольного приложения потребовались открытый stdin и TTY, а файл данных пришлось вынести из контейнера, чтобы он переживал обновления образа.
+
+### Docker inspect
+
+![Вывод docker inspect для контейнера Service Slice Link](screen1.png)
+
+### Docker logs
+
+![Вывод docker logs для контейнера Service Slice Link](screen2.png)
 
 ## Команды
 
